@@ -28,30 +28,32 @@ class Agent:
 
     def run(self, prompt: str) -> str:
         self.contents.append(types.Content(role="user", parts=[types.Part.from_text(text=prompt)]))
-        response = self.generate(self.contents, self.cfg)
 
-        # c.1: every model turn goes into the history exactly as it came back
-        # (Gemini 3 needs it untouched)
-        self.contents.append(response.candidates[0].content)
+        # d.1: keep going until the model answers in text, at most max_turns model calls
+        for _ in range(self.max_turns):
+            response = self.generate(self.contents, self.cfg)
 
-        if not response.function_calls:  # plain answer, no tools wanted
-            return response.text
+            # c.1: every model turn goes into the history exactly as it came back
+            # (Gemini 3 needs it untouched)
+            self.contents.append(response.candidates[0].content)
 
-        # c.2: run every tool Gemini asked for, by name
-        results = []
-        for call in response.function_calls:
-            result = tools.TOOLS[call.name](**call.args)
-            results.append((call.name, result))
+            if not response.function_calls:  # plain answer, we're done
+                return response.text
 
-        # c.3: send all results back as one message, then ask the model again
-        parts = [
-            types.Part.from_function_response(name=name, response=result)
-            for name, result in results
-        ]
-        self.contents.append(types.Content(role="user", parts=parts))
-        response = self.generate(self.contents, self.cfg)
-        self.contents.append(response.candidates[0].content)
-        return response.text
+            # c.2: run every tool Gemini asked for, by name
+            results = []
+            for call in response.function_calls:
+                result = tools.TOOLS[call.name](**call.args)
+                results.append((call.name, result))
+
+            # c.3: send all results back as one message; the loop asks the model again
+            parts = [
+                types.Part.from_function_response(name=name, response=result)
+                for name, result in results
+            ]
+            self.contents.append(types.Content(role="user", parts=parts))
+
+        return "Stopped: too many tool calls in a row."
 
 
 def run_agent(prompt: str, generate=None, max_turns: int = 5) -> str:
