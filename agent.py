@@ -43,7 +43,14 @@ class Agent:
             result = tools.TOOLS[call.name](**call.args)
             results.append((call.name, result))
 
-        # c.3 next: wrap each result as a function_response part and send them back
+        # c.3: send all results back as one message, then ask the model again
+        parts = [
+            types.Part.from_function_response(name=name, response=result)
+            for name, result in results
+        ]
+        self.contents.append(types.Content(role="user", parts=parts))
+        response = self.generate(self.contents, self.cfg)
+        self.contents.append(response.candidates[0].content)
         return response.text
 
 
