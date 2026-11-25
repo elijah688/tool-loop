@@ -21,7 +21,9 @@ class Agent:
 
     def run(self, prompt: str) -> str:
         contents = [types.Content(role="user", parts=[types.Part.from_text(text=prompt)])]
-        cfg = types.GenerateContentConfig()
+        cfg = types.GenerateContentConfig(
+            thinking_config=types.ThinkingConfig(thinking_level=config.THINKING_LEVEL),
+        )
         # Your part: steps a to e from BRIEF.md go here.
         response = self.generate(contents, cfg)
         return response.text

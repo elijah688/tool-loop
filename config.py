@@ -5,3 +5,4 @@ import os
 PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT", "donnafit-dev")
 LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "global")  # 3.5-flash: global only
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
+THINKING_LEVEL = os.environ.get("GEMINI_THINKING", "medium")  # minimal | low | medium | high
