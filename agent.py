@@ -16,7 +16,7 @@ def gemini():
 
 
 class Agent:
-    def __init__(self, generate, max_turns: int = 5):
+    def __init__(self, generate, max_turns: int = config.MAX_TURNS):
         self.generate = generate
         self.max_turns = max_turns
         self.contents: list[types.Content] = []  # the whole chat, resent on every call = memory
@@ -56,7 +56,7 @@ class Agent:
         return "Stopped: too many tool calls in a row."
 
 
-def run_agent(prompt: str, generate=None, max_turns: int = 5) -> str:
+def run_agent(prompt: str, generate=None, max_turns: int = config.MAX_TURNS) -> str:
     """What the tests call. No generate given means real Gemini."""
     return Agent(generate or gemini(), max_turns).run(prompt)
 
