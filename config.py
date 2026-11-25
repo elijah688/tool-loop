@@ -1,0 +1,7 @@
+"""Where the model lives. Override any of these with env vars."""
+
+import os
+
+PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT", "donnafit-dev")
+LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "global")  # 3.5-flash: global only
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
