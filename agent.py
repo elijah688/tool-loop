@@ -19,16 +19,31 @@ class Agent:
     def __init__(self, generate, max_turns: int = 5):
         self.generate = generate
         self.max_turns = max_turns
-
-    def run(self, prompt: str) -> str:
-        contents = [types.Content(role="user", parts=[types.Part.from_text(text=prompt)])]
-        cfg = types.GenerateContentConfig(
+        self.contents: list[types.Content] = []  # the whole chat, resent on every call = memory
+        self.cfg = types.GenerateContentConfig(
             thinking_config=types.ThinkingConfig(thinking_level=config.THINKING_LEVEL),
             tools=[types.Tool(function_declarations=tools.TOOL_SCHEMAS)],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
-        # Your part: steps a to e from BRIEF.md go here.
-        response = self.generate(contents, cfg)
+
+    def run(self, prompt: str) -> str:
+        self.contents.append(types.Content(role="user", parts=[types.Part.from_text(text=prompt)]))
+        response = self.generate(self.contents, self.cfg)
+
+        # c.1: every model turn goes into the history exactly as it came back
+        # (Gemini 3 needs it untouched)
+        self.contents.append(response.candidates[0].content)
+
+        if not response.function_calls:  # plain answer, no tools wanted
+            return response.text
+
+        # c.2: run every tool Gemini asked for, by name
+        results = []
+        for call in response.function_calls:
+            result = tools.TOOLS[call.name](**call.args)
+            results.append((call.name, result))
+
+        # c.3 next: wrap each result as a function_response part and send them back
         return response.text
 
 
