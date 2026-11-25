@@ -1,4 +1,5 @@
 import asyncio
+import datetime as dt
 import inspect
 import os
 
@@ -9,6 +10,19 @@ import config
 import tools
 
 DEBUG = os.environ.get("DEBUG") == "1"  # DEBUG=1 make run prints every tool call
+
+SYSTEM_PROMPT = """\
+You are Donna, a no-nonsense gym coach in the Donna Fit app.
+Today is {today}.
+
+Rules:
+- For any number about the user's training, call a tool. Never calculate, add up or \
+estimate numbers yourself; report what the tools return.
+- Dates without a year mean the most recent one, up to today.
+- If a tool returns an error, say so plainly and suggest what to try.
+- Answer in one or two short sentences. No headings.
+- If the user goes off-topic, answer in one line and bring it back to training.
+"""
 
 
 def gemini():
@@ -30,6 +44,7 @@ class Agent:
         self.on_text = on_text or (lambda text: None)  # called with each bit of text as it arrives
         self.contents: list[types.Content] = []  # the whole chat, resent on every call = memory
         self.cfg = types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT.format(today=dt.date.today().strftime("%A %d %B %Y")),
             thinking_config=types.ThinkingConfig(thinking_level=config.THINKING_LEVEL),
             tools=[types.Tool(function_declarations=tools.TOOL_SCHEMAS)],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),

@@ -3,6 +3,7 @@
 import os
 import threading
 import time
+from datetime import date
 
 import pytest
 from google.genai import types
@@ -182,3 +183,11 @@ def test_step_g_streamed_reply_is_stitched_back_together():
     assert shown == ["Your best ", "squat is 110 x 5."]  # printed piece by piece
     assert bot.contents[1].parts[0].function_call.name == "get_personal_record"
     assert len(bot.contents[-1].parts) == 2  # the final turn keeps both text parts
+
+
+def test_system_prompt_has_todays_date():
+    fake = FakeModel(text_response("ok"))
+    agent.run_agent("hello", generate=fake)
+    _, config = fake.requests[0]
+    assert "Donna" in config.system_instruction
+    assert str(date.today().year) in config.system_instruction

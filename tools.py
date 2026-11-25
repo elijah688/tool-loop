@@ -36,7 +36,9 @@ def get_weekly_volume(date: str) -> dict:
     """
     year, week, _ = dt.date.fromisoformat(date).isocalendar()
     key = f"{year}-W{week:02d}"
-    return {"week": key, "volume_kg": weekly_volume(_sessions()).get(key, {})}
+    volume = weekly_volume(_sessions()).get(key, {})
+    # The engine adds it up, so the model never has to: Donna talks, the engine decides.
+    return {"week": key, "volume_kg": volume, "total_kg": sum(volume.values())}
 
 
 # --- tool schemas: what Gemini sees ---------------------------------------
