@@ -1,7 +1,10 @@
-.PHONY: run test live
+.PHONY: run debug test live
 
 run:
 	uv run python agent.py
+
+debug:
+	DEBUG=1 uv run python agent.py
 
 test:
 	uv run pytest -v -x $(if $(K),-k "$(K)")
