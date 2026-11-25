@@ -43,7 +43,11 @@ class Agent:
             # c.2: run every tool Gemini asked for, by name
             results = []
             for call in response.function_calls:
-                result = tools.TOOLS[call.name](**call.args)
+                tool = tools.TOOLS.get(call.name)
+                if tool is None:  # d.2: a name we don't have; tell the model, don't crash
+                    result = {"error": f"unknown tool {call.name!r}"}
+                else:
+                    result = tool(**call.args)
                 results.append((call.name, result))
 
             # c.3: send all results back as one message; the loop asks the model again
