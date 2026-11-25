@@ -47,7 +47,10 @@ class Agent:
                 if tool is None:  # d.2: a name we don't have; tell the model, don't crash
                     result = {"error": f"unknown tool {call.name!r}"}
                 else:
-                    result = tool(**call.args)
+                    try:
+                        result = tool(**call.args)
+                    except Exception as e:  # d.3: a tool blew up; report it, keep the chat alive
+                        result = {"error": f"{type(e).__name__}: {e}"}
                 results.append((call.name, result))
 
             # c.3: send all results back as one message; the loop asks the model again
