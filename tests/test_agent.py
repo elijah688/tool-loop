@@ -1,10 +1,15 @@
 """The spec for agent.py. All: make test. One step: make test K=step_c. Real Gemini: make live."""
 
 import os
+import threading
+import time
 
-import agent
 import pytest
 from google.genai import types
+
+import agent
+import config
+import tools
 
 
 def text_response(text):
@@ -114,3 +119,66 @@ def test_step_e_two_calls_in_one_turn_both_answered():
 def test_live_best_squat():
     answer = agent.run_agent("What's my best squat ever? Give the weight and reps.")
     assert "110" in answer
+
+
+# --- step 2: async and streaming ---------------------------------------------
+
+
+def test_step_f_tools_in_one_reply_run_in_parallel(monkeypatch):
+    # Both tools wait at the same barrier. One after the other, the first waits alone,
+    # the barrier times out and both come back as errors. In parallel, both get through.
+    barrier = threading.Barrier(2, timeout=1)
+
+    def meet():
+        barrier.wait()
+        return {"ok": True}
+
+    monkeypatch.setitem(tools.TOOLS, "tool_a", meet)
+    monkeypatch.setitem(tools.TOOLS, "tool_b", meet)
+    fake = FakeModel(call_response(("tool_a", {}), ("tool_b", {})), text_response("done"))
+    agent.run_agent("x", generate=fake)
+    results = function_responses(fake.requests[1][0])
+    assert [r.response for r in results] == [{"ok": True}, {"ok": True}]
+
+
+def test_step_f_slow_tool_times_out(monkeypatch):
+    monkeypatch.setattr(config, "TOOL_TIMEOUT", 0.1)
+    monkeypatch.setitem(tools.TOOLS, "slow", lambda: time.sleep(0.5) or {"ok": True})
+    fake = FakeModel(call_response(("slow", {})), text_response("too slow"))
+    assert agent.run_agent("x", generate=fake) == "too slow"
+    (result,) = function_responses(fake.requests[1][0])
+    assert "error" in result.response
+
+
+class StreamingFake:
+    """Like FakeModel, but every reply arrives as an async stream of chunks."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)  # each reply is a list of chunks
+        self.requests = []
+
+    def __call__(self, contents, config):
+        self.requests.append(list(contents))
+        chunks = self.replies.pop(0)
+
+        async def stream():
+            for chunk in chunks:
+                yield chunk
+
+        return stream()
+
+
+def test_step_g_streamed_reply_is_stitched_back_together():
+    fake = StreamingFake(
+        [call_response(("get_personal_record", {"exercise": "squat"}))],
+        [text_response("Your best "), text_response("squat is 110 x 5.")],
+    )
+    shown = []
+    bot = agent.Agent(fake, on_text=shown.append)
+    import asyncio
+
+    answer = asyncio.run(bot.run("best squat?"))
+    assert answer == "Your best squat is 110 x 5."
+    assert shown == ["Your best ", "squat is 110 x 5."]  # printed piece by piece
+    assert bot.contents[1].parts[0].function_call.name == "get_personal_record"
+    assert len(bot.contents[-1].parts) == 2  # the final turn keeps both text parts

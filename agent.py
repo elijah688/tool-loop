@@ -1,3 +1,5 @@
+import asyncio
+import inspect
 import os
 
 from google import genai
@@ -10,11 +12,11 @@ DEBUG = os.environ.get("DEBUG") == "1"  # DEBUG=1 make run prints every tool cal
 
 
 def gemini():
-    """The real model, wrapped as a generate(contents, cfg) function that streams."""
+    """The real model, wrapped as an async generate(contents, cfg) that streams."""
     client = genai.Client(vertexai=True, project=config.PROJECT, location=config.LOCATION)
 
-    def generate(contents, cfg):
-        return client.models.generate_content_stream(
+    async def generate(contents, cfg):
+        return await client.aio.models.generate_content_stream(
             model=config.MODEL, contents=contents, config=cfg
         )
 
@@ -33,14 +35,16 @@ class Agent:
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
 
-    def _call_model(self):
+    async def _call_model(self):
         """One model call. Streams text out as it arrives.
 
         Returns (the model's turn, the function calls it asked for, its text).
         """
         reply = self.generate(self.contents, self.cfg)
+        if inspect.isawaitable(reply):  # the real Gemini; the tests' fakes are plain functions
+            reply = await reply
 
-        # Non-streaming reply (the tests' fake): keep its content object exactly as it is.
+        # Non-streaming reply (a test fake): keep its content object exactly as it is.
         if isinstance(reply, types.GenerateContentResponse):
             if reply.text:
                 self.on_text(reply.text)
@@ -49,7 +53,7 @@ class Agent:
         # Streaming reply: collect the parts from every chunk. Keeping every part as-is
         # also keeps Gemini 3's hidden thought signatures.
         parts, calls, text = [], [], []
-        for chunk in reply:
+        async for chunk in reply:
             if not chunk.candidates or not chunk.candidates[0].content:
                 continue
             for part in chunk.candidates[0].content.parts or []:
@@ -61,12 +65,29 @@ class Agent:
                     self.on_text(part.text)
         return types.Content(role="model", parts=parts), calls, "".join(text)
 
-    def run(self, prompt: str) -> str:
+    async def _run_tool(self, call) -> dict:
+        """Run one tool call and always return a dict, never raise."""
+        tool = tools.TOOLS.get(call.name)
+        if tool is None:  # d.2: a name we don't have; tell the model, don't crash
+            return {"error": f"unknown tool {call.name!r}"}
+        try:
+            # The tools are plain (blocking) functions, so each runs in a worker thread.
+            # wait_for gives up waiting after TOOL_TIMEOUT, but it can't kill the thread:
+            # a stuck tool keeps running in the background; the model just gets an error.
+            return await asyncio.wait_for(
+                asyncio.to_thread(tool, **(call.args or {})), timeout=config.TOOL_TIMEOUT
+            )
+        except TimeoutError:
+            return {"error": f"{call.name} took longer than {config.TOOL_TIMEOUT}s"}
+        except Exception as e:  # d.3: a tool blew up; report it, keep the chat alive
+            return {"error": f"{type(e).__name__}: {e}"}
+
+    async def run(self, prompt: str) -> str:
         self.contents.append(types.Content(role="user", parts=[types.Part.from_text(text=prompt)]))
 
         # d.1: keep going until the model answers in text, at most max_turns model calls
         for _ in range(self.max_turns):
-            turn, calls, text = self._call_model()
+            turn, calls, text = await self._call_model()
 
             # c.1: every model turn goes into the history (Gemini 3 needs it untouched)
             self.contents.append(turn)
@@ -74,25 +95,17 @@ class Agent:
             if not calls:  # plain answer, we're done
                 return text
 
-            # c.2: run every tool Gemini asked for, by name
-            results = []
-            for call in calls:
-                tool = tools.TOOLS.get(call.name)
-                if tool is None:  # d.2: a name we don't have; tell the model, don't crash
-                    result = {"error": f"unknown tool {call.name!r}"}
-                else:
-                    try:
-                        result = tool(**call.args)
-                    except Exception as e:  # d.3: a tool blew up; report it, keep the chat alive
-                        result = {"error": f"{type(e).__name__}: {e}"}
-                if DEBUG:
+            # c.2: run all the tools from this reply at the same time (Promise.all);
+            # gather returns the results in the same order as the calls
+            results = await asyncio.gather(*(self._run_tool(call) for call in calls))
+            if DEBUG:
+                for call, result in zip(calls, results, strict=True):
                     print(f"\n  [tool] {call.name}({call.args}) -> {result}")
-                results.append((call.name, result))
 
             # c.3: send all results back as one message; the loop asks the model again
             parts = [
-                types.Part.from_function_response(name=name, response=result)
-                for name, result in results
+                types.Part.from_function_response(name=call.name, response=result)
+                for call, result in zip(calls, results, strict=True)
             ]
             self.contents.append(types.Content(role="user", parts=parts))
 
@@ -100,22 +113,26 @@ class Agent:
 
 
 def run_agent(prompt: str, generate=None, max_turns: int = config.MAX_TURNS) -> str:
-    """What the tests call. No generate given means real Gemini."""
-    return Agent(generate or gemini(), max_turns).run(prompt)
+    """What the tests call: a plain function that runs the async agent to the end."""
+    return asyncio.run(Agent(generate or gemini(), max_turns).run(prompt))
 
 
-def main():
+async def chat():
     agent = Agent(gemini(), on_text=lambda text: print(text, end="", flush=True))
     while True:
         try:
-            prompt = input("you> ")
+            prompt = input("you> ")  # blocking is fine here: nothing else runs while you type
         except EOFError, KeyboardInterrupt:  # Ctrl+D / Ctrl+C quits cleanly
             print()
             break
         if prompt.strip():
             print("donna> ", end="", flush=True)
-            agent.run(prompt)
+            await agent.run(prompt)
             print()
+
+
+def main():
+    asyncio.run(chat())
 
 
 if __name__ == "__main__":
