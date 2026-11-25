@@ -2,6 +2,7 @@ from google import genai
 from google.genai import types
 
 import config
+import tools
 
 
 def gemini():
@@ -23,6 +24,8 @@ class Agent:
         contents = [types.Content(role="user", parts=[types.Part.from_text(text=prompt)])]
         cfg = types.GenerateContentConfig(
             thinking_config=types.ThinkingConfig(thinking_level=config.THINKING_LEVEL),
+            tools=[types.Tool(function_declarations=tools.TOOL_SCHEMAS)],
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
         # Your part: steps a to e from BRIEF.md go here.
         response = self.generate(contents, cfg)

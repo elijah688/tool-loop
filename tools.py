@@ -3,6 +3,8 @@
 import datetime as dt
 from pathlib import Path
 
+from google.genai import types
+
 from lift_log import parse_log, personal_records, weekly_volume
 
 LOG_FILE = Path(__file__).parent / "data" / "lifts.log"
@@ -35,3 +37,36 @@ def get_weekly_volume(date: str) -> dict:
     year, week, _ = dt.date.fromisoformat(date).isocalendar()
     key = f"{year}-W{week:02d}"
     return {"week": key, "volume_kg": weekly_volume(_sessions()).get(key, {})}
+
+
+# --- tool schemas: what Gemini sees ---------------------------------------
+
+PERSONAL_RECORD = types.FunctionDeclaration(
+    name="get_personal_record",
+    description="Best set ever for one exercise, by estimated one-rep max.",
+    parameters_json_schema={
+        "type": "object",
+        "properties": {"exercise": {"type": "string", "description": "e.g. squat, bench"}},
+        "required": ["exercise"],
+    },
+)
+
+WEEKLY_VOLUME = types.FunctionDeclaration(
+    name="get_weekly_volume",
+    description="Total kg lifted per exercise in the week (Mon to Sun) that contains a date.",
+    parameters_json_schema={
+        "type": "object",
+        "properties": {
+            "date": {"type": "string", "description": "Any day of the week, YYYY-MM-DD"}
+        },
+        "required": ["date"],
+    },
+)
+
+TOOL_SCHEMAS = [PERSONAL_RECORD, WEEKLY_VOLUME]
+
+# name (what Gemini asks for) -> the Python function you run
+TOOLS = {
+    "get_personal_record": get_personal_record,
+    "get_weekly_volume": get_weekly_volume,
+}
